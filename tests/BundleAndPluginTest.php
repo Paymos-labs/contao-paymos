@@ -283,7 +283,7 @@ final class BundleAndPluginTest extends TestCase
         self::assertSame('https://github.com/Paymos-labs/contao-paymos/issues', $composer['support']['issues']);
         self::assertSame('https://github.com/Paymos-labs/contao-paymos', $composer['support']['source']);
         self::assertSame('https://paymos.io/docs/server-sdks', $composer['support']['docs']);
-        self::assertSame('^8.1', $composer['require']['php']);
+        self::assertSame('^8.2', $composer['require']['php']);
         self::assertSame('^5.3', $composer['require']['contao/core-bundle']);
         self::assertSame('^3.0', $composer['require']['symfony/event-dispatcher-contracts']);
         self::assertSame('^6.4 || ^7.0', $composer['require']['symfony/yaml']);

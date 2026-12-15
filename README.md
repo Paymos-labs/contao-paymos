@@ -13,7 +13,7 @@ Official Contao 5 Symfony bundle for [Paymos](https://paymos.io) crypto payments
 
 ## Requirements
 
-- PHP `^8.1` with `ext-curl`, `ext-hash`, and `ext-json`
+- PHP `^8.2` with `ext-curl`, `ext-hash`, and `ext-json`
 - Contao `^5.3` (`contao/core-bundle`)
 - Symfony `^6.4 || ^7.0`
 
