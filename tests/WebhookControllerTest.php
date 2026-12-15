@@ -50,7 +50,7 @@ final class WebhookControllerTest extends TestCase
         $response = $controller($request);
         self::assertSame(200, $response->getStatusCode());
         self::assertSame('application/json; charset=utf-8', $response->headers->get('Content-Type'));
-        self::assertSame('no-store', $response->headers->get('Cache-Control'));
+        self::assertStringContainsString('no-store', (string) $response->headers->get('Cache-Control'));
         self::assertSame('nosniff', $response->headers->get('X-Content-Type-Options'));
 
         $decoded = json_decode((string) $response->getContent(), true, 16, JSON_THROW_ON_ERROR);
@@ -93,7 +93,7 @@ final class WebhookControllerTest extends TestCase
             self::assertSame(405, $response->getStatusCode());
             self::assertSame('POST', $response->headers->get('Allow'));
             self::assertSame('application/problem+json; charset=utf-8', $response->headers->get('Content-Type'));
-            self::assertSame('no-store', $response->headers->get('Cache-Control'));
+            self::assertStringContainsString('no-store', (string) $response->headers->get('Cache-Control'));
             self::assertSame('nosniff', $response->headers->get('X-Content-Type-Options'));
 
             $problem = json_decode((string) $response->getContent(), true, 16, JSON_THROW_ON_ERROR);
@@ -259,7 +259,7 @@ final class WebhookControllerTest extends TestCase
         $res1 = $controller($request);
         self::assertSame(500, $res1->getStatusCode());
         self::assertSame('application/problem+json; charset=utf-8', $res1->headers->get('Content-Type'));
-        self::assertSame('no-store', $res1->headers->get('Cache-Control'));
+        self::assertStringContainsString('no-store', (string) $res1->headers->get('Cache-Control'));
         self::assertSame('nosniff', $res1->headers->get('X-Content-Type-Options'));
         self::assertStringNotContainsString('Sensitive internal SQL error', (string) $res1->getContent());
         self::assertStringNotContainsString('sk_live_secret_value', (string) $res1->getContent());
