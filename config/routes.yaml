@@ -1,0 +1,5 @@
+paymos_contao_webhook:
+    path: '%paymos_contao.webhook_path%'
+    controller: Paymos\ContaoBundle\Controller\PaymosWebhookController
+    defaults:
+        _token_check: false

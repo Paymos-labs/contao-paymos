@@ -1,0 +1,36 @@
+services:
+    _defaults:
+        autowire: false
+        autoconfigure: false
+
+    Paymos\ContaoBundle\Core\ApiClient:
+        arguments:
+            $apiKey: '%paymos_contao.api_key%'
+            $apiSecret: '%paymos_contao.api_secret%'
+            $defaultProjectId: '%paymos_contao.project_id%'
+            $timeoutSeconds: '%paymos_contao.http_timeout_seconds%'
+            $expectedEnvironment: '%paymos_contao.environment%'
+
+    paymos_contao.api_client:
+        alias: Paymos\ContaoBundle\Core\ApiClient
+        public: true
+
+    Paymos\ContaoBundle\Core\WebhookVerifier:
+        arguments:
+            $secrets:
+                - '%paymos_contao.webhook_secret%'
+                - '%paymos_contao.previous_webhook_secret%'
+            $toleranceSeconds: '%paymos_contao.webhook_tolerance_seconds%'
+
+    paymos_contao.webhook_verifier:
+        alias: Paymos\ContaoBundle\Core\WebhookVerifier
+        public: true
+
+    Paymos\ContaoBundle\Controller\PaymosWebhookController:
+        public: true
+        arguments:
+            $verifier: '@Paymos\ContaoBundle\Core\WebhookVerifier'
+            $eventDispatcher: '@event_dispatcher'
+            $deduplicationStore: '@?Paymos\ContaoBundle\Core\DeduplicationStoreInterface'
+        tags:
+            - 'controller.service_arguments'
