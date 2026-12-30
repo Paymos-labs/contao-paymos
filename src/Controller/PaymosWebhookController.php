@@ -32,7 +32,9 @@ final class PaymosWebhookController
     private $clock;
 
     /**
-     * @param callable(): int|null $clock Optional deterministic Unix-seconds clock for tests.
+     * @param callable(): int|null $clock               Optional deterministic Unix-seconds clock for tests.
+     * @param string|null          $apiKey              Optional configured Paymos API key for webhook environment parity.
+     * @param string|null          $expectedEnvironment Optional explicit environment guard ("live" or "sandbox").
      */
     public function __construct(
         private readonly WebhookVerifier $verifier,
@@ -40,7 +42,9 @@ final class PaymosWebhookController
         private readonly ?DeduplicationStoreInterface $deduplicationStore = null,
         private readonly int $deduplicationTtlSeconds = 604800,
         private readonly int $maxBodyBytes = Constants::MAX_WEBHOOK_BODY_BYTES,
-        ?callable $clock = null
+        ?callable $clock = null,
+        private readonly ?string $apiKey = null,
+        private readonly ?string $expectedEnvironment = null
     ) {
         $this->clock = $clock ?? static fn(): int => time();
     }
@@ -131,7 +135,13 @@ final class PaymosWebhookController
 
         try {
             $signatureHeader = WebhookVerifier::extractSignatureHeader($request->headers->all());
-            $verified = $this->verifier->verifyAndParseWithMetadata($rawBody, $signatureHeader, $now);
+            $verified = $this->verifier->verifyAndParseWithMatchedSecrets($rawBody, $signatureHeader, $now);
+            $this->verifier->assertEnvironmentParity(
+                $verified['payload'],
+                $verified['matched_secrets'],
+                $this->apiKey,
+                $this->expectedEnvironment
+            );
         } catch (PaymosException $exception) {
             return self::problemResponse($exception->problem);
         }

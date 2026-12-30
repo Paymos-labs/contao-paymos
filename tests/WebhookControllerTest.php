@@ -385,4 +385,113 @@ final class WebhookControllerTest extends TestCase
         self::assertStringNotContainsString('sk_live_release_leak', (string) $res2->getContent());
         self::assertStringNotContainsString('whsec_listener_leak', (string) $res2->getContent());
     }
+
+    public function testEnvironmentParityRejectsMismatchedMissingNonBooleanAndConflictingSecretsBeforeDedup(): void
+    {
+        $dispatched = [];
+        $dispatcher = new class ($dispatched) implements EventDispatcherInterface {
+            /** @var list<object> */
+            private array $events;
+
+            /** @param list<object> $events */
+            public function __construct(array &$events)
+            {
+                $this->events = &$events;
+            }
+
+            public function dispatch(object $event, ?string $eventName = null): object
+            {
+                $this->events[] = $event;
+
+                return $event;
+            }
+        };
+
+        $store = new InMemoryDeduplicationStore();
+        $now = 1700000000;
+        $liveVerifier = new WebhookVerifier(
+            ['whsec_live_primary', 'whsec_test_stale'],
+            300,
+            Constants::MAX_WEBHOOK_BODY_BYTES,
+            static fn(): int => $now,
+            'pk_live_merchant_key',
+            'live'
+        );
+        $controller = new PaymosWebhookController(
+            $liveVerifier,
+            $dispatcher,
+            $store,
+            604800,
+            Constants::MAX_WEBHOOK_BODY_BYTES,
+            static fn(): int => $now,
+            'pk_live_merchant_key',
+            'live'
+        );
+
+        // 1. Live controller rejects sandbox is_test=true, missing, null, string, and int is_test before dedup/dispatch
+        $badPayloads = [
+            'sandbox_bool' => '{"event_id":"evt_env_1","event_type":"invoice.paid","version":1,"occurred_at":1700000000,"data":{"invoice_id":"inv_1","is_test":true}}',
+            'missing_flag' => '{"event_id":"evt_env_2","event_type":"invoice.paid","version":1,"occurred_at":1700000000,"data":{"invoice_id":"inv_2"}}',
+            'null_flag' => '{"event_id":"evt_env_3","event_type":"invoice.paid","version":1,"occurred_at":1700000000,"data":{"invoice_id":"inv_3","is_test":null}}',
+            'string_flag' => '{"event_id":"evt_env_4","event_type":"invoice.paid","version":1,"occurred_at":1700000000,"data":{"invoice_id":"inv_4","is_test":"false"}}',
+            'int_flag' => '{"event_id":"evt_env_5","event_type":"invoice.paid","version":1,"occurred_at":1700000000,"data":{"invoice_id":"inv_5","is_test":0}}',
+        ];
+
+        foreach ($badPayloads as $case => $rawBody) {
+            $req = Request::create('/_paymos/webhook', 'POST', [], [], [], [], $rawBody);
+            $req->headers->set('X-Webhook-Signature', WebhookVerifier::sign($rawBody, 'whsec_live_primary', $now));
+            $res = $controller($req);
+
+            self::assertSame(403, $res->getStatusCode(), 'Expected 403 for case: ' . $case);
+            self::assertSame('application/problem+json; charset=utf-8', $res->headers->get('Content-Type'));
+            self::assertSame('nosniff', $res->headers->get('X-Content-Type-Options'));
+            self::assertStringContainsString('no-store', (string) $res->headers->get('Cache-Control'));
+            $problem = json_decode((string) $res->getContent(), true, 16, JSON_THROW_ON_ERROR);
+            self::assertSame('environment_mismatch', $problem['code']);
+        }
+
+        // 2. Signed by conflicting whsec_test_stale secret even with is_test=false -> 403 before dedup/dispatch
+        $liveBody = '{"event_id":"evt_env_6","event_type":"invoice.paid","version":1,"occurred_at":1700000000,"data":{"invoice_id":"inv_6","is_test":false}}';
+        $conflictReq = Request::create('/_paymos/webhook', 'POST', [], [], [], [], $liveBody);
+        $conflictReq->headers->set('X-Webhook-Signature', WebhookVerifier::sign($liveBody, 'whsec_test_stale', $now));
+        $conflictRes = $controller($conflictReq);
+        self::assertSame(403, $conflictRes->getStatusCode());
+        $conflictProblem = json_decode((string) $conflictRes->getContent(), true, 16, JSON_THROW_ON_ERROR);
+        self::assertSame('environment_mismatch', $conflictProblem['code']);
+
+        // None of the rejected events claimed dedup or dispatched an event!
+        self::assertSame(0, $store->count());
+        self::assertCount(0, $dispatched);
+
+        // 3. Matching live delivery (whsec_live_primary + pk_live_* + is_test=false) succeeds -> 200
+        $okReq = Request::create('/_paymos/webhook', 'POST', [], [], [], [], $liveBody);
+        $okReq->headers->set('X-Webhook-Signature', WebhookVerifier::sign($liveBody, 'whsec_live_primary', $now));
+        $okRes = $controller($okReq);
+        self::assertSame(200, $okRes->getStatusCode());
+        self::assertCount(1, $dispatched);
+        self::assertTrue($store->has('evt_env_6', $now));
+
+        // 4. Conflicting explicit environment ('live') vs sandbox apiKey ('pk_test_*') fails closed with 403
+        $mismatchConfigController = new PaymosWebhookController(
+            new WebhookVerifier('whsec_generic_secret', 300, Constants::MAX_WEBHOOK_BODY_BYTES, static fn(): int => $now, 'pk_test_key', 'live'),
+            $dispatcher,
+            $store,
+            604800,
+            Constants::MAX_WEBHOOK_BODY_BYTES,
+            static fn(): int => $now,
+            'pk_test_key',
+            'live'
+        );
+        $sandboxBody = '{"event_id":"evt_env_7","event_type":"invoice.paid","version":1,"occurred_at":1700000000,"data":{"invoice_id":"inv_7","is_test":true}}';
+        $mismatchConfigReq = Request::create('/_paymos/webhook', 'POST', [], [], [], [], $sandboxBody);
+        $mismatchConfigReq->headers->set('X-Webhook-Signature', WebhookVerifier::sign($sandboxBody, 'whsec_generic_secret', $now));
+        $mismatchConfigRes = $mismatchConfigController($mismatchConfigReq);
+        self::assertSame(403, $mismatchConfigRes->getStatusCode());
+        self::assertFalse($store->has('evt_env_7', $now));
+
+        // 5. Verify services.yaml wires api_key and environment into WebhookVerifier and PaymosWebhookController
+        $servicesYaml = (string) file_get_contents(dirname(__DIR__) . '/config/services.yaml');
+        self::assertStringContainsString("\$apiKey: '%paymos_contao.api_key%'", $servicesYaml);
+        self::assertStringContainsString("\$expectedEnvironment: '%paymos_contao.environment%'", $servicesYaml);
+    }
 }

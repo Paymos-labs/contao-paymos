@@ -286,4 +286,51 @@ final class SignerAndWebhookVerifierTest extends TestCase
         self::assertTrue($verifier->verify($body, $header, 1700000000));
         self::assertFalse($verifier->verify($tampered, $header, 1700000000));
     }
+
+    public function testWebhookVerifierMatchedSecretsAndEnvironmentParityHelper(): void
+    {
+        $now = 1700000000;
+        self::assertFalse(WebhookVerifier::inferApiKeyIsTest('pk_live_123'));
+        self::assertFalse(WebhookVerifier::inferApiKeyIsTest('rk_live_123'));
+        self::assertTrue(WebhookVerifier::inferApiKeyIsTest('pk_test_123'));
+        self::assertTrue(WebhookVerifier::inferApiKeyIsTest('rk_test_123'));
+        self::assertNull(WebhookVerifier::inferApiKeyIsTest(''));
+
+        self::assertFalse(WebhookVerifier::inferWebhookSecretIsTest('whsec_live_123'));
+        self::assertTrue(WebhookVerifier::inferWebhookSecretIsTest('whsec_test_123'));
+        self::assertNull(WebhookVerifier::inferWebhookSecretIsTest('whsec_generic_123'));
+
+        self::assertFalse(WebhookVerifier::inferEnvironmentIsTest('live'));
+        self::assertFalse(WebhookVerifier::inferEnvironmentIsTest('production'));
+        self::assertTrue(WebhookVerifier::inferEnvironmentIsTest('sandbox'));
+        self::assertTrue(WebhookVerifier::inferEnvironmentIsTest('test'));
+        self::assertNull(WebhookVerifier::inferEnvironmentIsTest(''));
+
+        // Standalone verifyAndParse stays backwards compatible for whsec_test_* without data.is_test (PC-06)
+        $bodyNoFlag = '{"event_id":"evt_compat","event_type":"invoice.paid","version":1,"occurred_at":1700000000,"data":{"invoice_id":"inv_1"}}';
+        $testVerifier = new WebhookVerifier(['whsec_live_primary', 'whsec_test_secondary'], 300);
+        $sigSecondary = WebhookVerifier::sign($bodyNoFlag, 'whsec_test_secondary', $now);
+
+        $compatPayload = $testVerifier->verifyAndParse($bodyNoFlag, $sigSecondary, $now);
+        self::assertSame('evt_compat', $compatPayload['event_id']);
+
+        $withMatched = $testVerifier->verifyAndParseWithMatchedSecrets($bodyNoFlag, $sigSecondary, $now);
+        self::assertSame(['whsec_test_secondary'], $withMatched['matched_secrets']);
+
+        // Enforcing parity on whsec_test_secondary rejects missing is_test with 403 environment_mismatch
+        try {
+            $testVerifier->assertEnvironmentParity($withMatched['payload'], $withMatched['matched_secrets']);
+            self::fail('Expected 403 environment_mismatch for missing data.is_test.');
+        } catch (PaymosException $e) {
+            self::assertSame(403, $e->problem->status);
+            self::assertSame('environment_mismatch', $e->problem->code);
+        }
+
+        // Valid sandbox payload with strict boolean is_test=true passes parity check
+        $sandboxBody = '{"event_id":"evt_sbx","event_type":"invoice.paid","version":1,"occurred_at":1700000000,"data":{"invoice_id":"inv_sbx","is_test":true}}';
+        $sigSandbox = WebhookVerifier::sign($sandboxBody, 'whsec_test_secondary', $now);
+        $parsedSandbox = $testVerifier->verifyAndParseWithMatchedSecrets($sandboxBody, $sigSandbox, $now);
+        $testVerifier->assertEnvironmentParity($parsedSandbox['payload'], $parsedSandbox['matched_secrets'], 'pk_test_123', 'sandbox');
+        self::assertSame(['whsec_test_secondary'], $parsedSandbox['matched_secrets']);
+    }
 }

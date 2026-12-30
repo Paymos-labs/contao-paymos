@@ -21,6 +21,8 @@ services:
                 - '%paymos_contao.webhook_secret%'
                 - '%paymos_contao.previous_webhook_secret%'
             $toleranceSeconds: '%paymos_contao.webhook_tolerance_seconds%'
+            $apiKey: '%paymos_contao.api_key%'
+            $expectedEnvironment: '%paymos_contao.environment%'
 
     paymos_contao.webhook_verifier:
         alias: Paymos\ContaoBundle\Core\WebhookVerifier
@@ -32,5 +34,7 @@ services:
             $verifier: '@Paymos\ContaoBundle\Core\WebhookVerifier'
             $eventDispatcher: '@event_dispatcher'
             $deduplicationStore: '@?Paymos\ContaoBundle\Core\DeduplicationStoreInterface'
+            $apiKey: '%paymos_contao.api_key%'
+            $expectedEnvironment: '%paymos_contao.environment%'
         tags:
             - 'controller.service_arguments'
